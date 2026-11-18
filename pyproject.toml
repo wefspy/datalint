@@ -26,3 +26,11 @@ datalint = "datalint.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["datalint*"]
+
+[tool.mypy]
+strict = true
+files = ["datalint", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
