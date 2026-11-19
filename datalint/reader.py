@@ -1,10 +1,11 @@
 import csv
 import io
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
-from datalint.exceptions import UnsupportedFormatError
-from datalint.table import Row
+from datalint.exceptions import EmptyFileError, UnsupportedFormatError
+from datalint.headers import normalize_headers
+from datalint.table import Row, Table
 
 ENCODINGS = ("utf-8-sig", "cp1251")
 DELIMITERS = (";", ",", "\t", "|")
@@ -71,3 +72,29 @@ def iter_csv_rows(path: Path) -> Iterator[Row]:
             raise UnsupportedFormatError(
                 f"не удалось разобрать CSV: {error}"
             ) from error
+
+
+def build_table(records: Iterable[Row]) -> Table:
+    """Собирает таблицу: первая непустая строка - заголовок, остальные - данные.
+
+    Номера строк считаются с 1 вместе с пустыми строками, как в редакторе
+    таблиц, поэтому номер отложенной строки совпадает с тем, что увидит
+    пользователь, открыв файл.
+    """
+    numbered = (
+        (number, record)
+        for number, record in enumerate(records, start=1)
+        if not _is_blank(record)
+    )
+    first = next(numbered, None)
+    if first is None:
+        raise EmptyFileError("файл пуст: нет строки заголовка")
+    _, header = first
+    columns, renames = normalize_headers(header)
+    table = Table(columns, renames=renames)
+    for number, record in numbered:
+        if len(record) == len(columns):
+            table.rows.append(record)
+        else:
+            table.malformed.append((number, len(record)))
+    return table
