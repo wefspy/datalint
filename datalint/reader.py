@@ -1,0 +1,56 @@
+import csv
+import io
+from collections.abc import Sequence
+from pathlib import Path
+
+from datalint.exceptions import UnsupportedFormatError
+
+ENCODINGS = ("utf-8-sig", "cp1251")
+DELIMITERS = (";", ",", "\t", "|")
+CHUNK_SIZE = 64 * 1024
+
+
+def _is_blank(record: Sequence[str]) -> bool:
+    return not any(value.strip() for value in record)
+
+
+def detect_encoding(path: Path) -> str:
+    """Возвращает первую кодировку из ENCODINGS, в которой читается весь файл.
+
+    UTF-8 проверяется первой: она строгая, и текст в Windows-1251 почти
+    сразу дает в ней ошибку, а Windows-1251 читает почти любые байты.
+    Проверяется весь файл, а не начало: первые тысячи строк выгрузки могут
+    состоять из цифр и латиницы, которые в обеих кодировках одинаковы.
+    """
+    for encoding in ENCODINGS:
+        try:
+            with path.open(encoding=encoding) as file:
+                while file.read(CHUNK_SIZE):
+                    pass
+        except UnicodeDecodeError:
+            continue
+        return encoding
+    raise UnsupportedFormatError("кодировка файла не UTF-8 и не Windows-1251")
+
+
+def detect_delimiter(sample: str) -> str:
+    """Выбирает разделитель, при котором строки лучше всего совпадают с заголовком.
+
+    Для каждого кандидата считается, сколько строк делятся на столько же
+    значений, сколько заголовок. Кандидат должен делить заголовок хотя бы
+    на две колонки, иначе файл считается одноколоночным и читается
+    с запятой. При равенстве побеждает кандидат, стоящий в DELIMITERS
+    раньше: точка с запятой первая, потому что в русских выгрузках запятая
+    отделяет еще и дробную часть числа.
+    """
+    best, best_count = ",", 0
+    for delimiter in DELIMITERS:
+        reader = csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter)
+        records = [record for record in reader if not _is_blank(record)]
+        if not records or len(records[0]) < 2:
+            continue
+        width = len(records[0])
+        count = sum(len(record) == width for record in records)
+        if count > best_count:
+            best, best_count = delimiter, count
+    return best
