@@ -1,9 +1,10 @@
 import csv
 import io
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from datalint.exceptions import UnsupportedFormatError
+from datalint.table import Row
 
 ENCODINGS = ("utf-8-sig", "cp1251")
 DELIMITERS = (";", ",", "\t", "|")
@@ -54,3 +55,19 @@ def detect_delimiter(sample: str) -> str:
         if count > best_count:
             best, best_count = delimiter, count
     return best
+
+
+def iter_csv_rows(path: Path) -> Iterator[Row]:
+    """Отдает строки файла по одной, включая пустые, чтобы не сбить нумерацию строк."""
+    encoding = detect_encoding(path)
+    with path.open(encoding=encoding, newline="") as file:
+        delimiter = detect_delimiter(file.read(CHUNK_SIZE))
+        file.seek(0)
+        reader = csv.reader(file, delimiter=delimiter)
+        try:
+            for record in reader:
+                yield tuple(record)
+        except csv.Error as error:
+            raise UnsupportedFormatError(
+                f"не удалось разобрать CSV: {error}"
+            ) from error
