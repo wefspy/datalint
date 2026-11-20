@@ -1,15 +1,23 @@
 import csv
+from datetime import datetime, time
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
+from openpyxl import Workbook
+from openpyxl.styles import Font
 
 from datalint.exceptions import EmptyFileError, UnsupportedFormatError
 from datalint.reader import (
     CHUNK_SIZE,
+    READERS,
     build_table,
+    cell_to_str,
     detect_delimiter,
     detect_encoding,
     iter_csv_rows,
+    iter_excel_rows,
+    read_table,
 )
 from datalint.table import Row, Table
 
@@ -19,6 +27,16 @@ DATA = Path(__file__).parent / "data"
 def write_bytes(tmp_path: Path, data: bytes) -> Path:
     path = tmp_path / "data.csv"
     path.write_bytes(data)
+    return path
+
+
+def write_xlsx(tmp_path: Path, rows: list[list[object]]) -> Path:
+    workbook = Workbook()
+    sheet = workbook.worksheets[0]
+    for row in rows:
+        sheet.append(row)
+    path = tmp_path / "data.xlsx"
+    workbook.save(path)
     return path
 
 
@@ -98,8 +116,9 @@ def test_blank_lines_are_kept(tmp_path: Path) -> None:
     assert list(iter_csv_rows(path)) == [("a", "b"), (), ("1", "2")]
 
 
-def test_file_is_opened_on_first_row(tmp_path: Path) -> None:
-    rows = iter_csv_rows(tmp_path / "missing.csv")
+@pytest.mark.parametrize("extension", READERS)
+def test_file_is_opened_on_first_row(tmp_path: Path, extension: str) -> None:
+    rows = READERS[extension](tmp_path / f"missing{extension}")
     with pytest.raises(FileNotFoundError):
         next(rows)
 
@@ -148,7 +167,7 @@ def test_file_without_header_is_empty(records: list[Row]) -> None:
 
 
 def test_read_orders() -> None:
-    table = build_table(iter_csv_rows(DATA / "orders.csv"))
+    table = read_table(DATA / "orders.csv")
     assert table.columns == ["id", "имя_клиента", "город", "сумма_заказа"]
     assert len(table.rows) == 7
     assert table.rows[-1] == ("7", 'ООО "Ромашка"', "Москва", "1200")
@@ -158,5 +177,110 @@ def test_read_orders() -> None:
 def test_orders_in_cp1251_give_same_table(tmp_path: Path) -> None:
     text = (DATA / "orders.csv").read_text(encoding="utf-8")
     path = write_bytes(tmp_path, text.encode("cp1251"))
-    expected = build_table(iter_csv_rows(DATA / "orders.csv"))
-    assert build_table(iter_csv_rows(path)) == expected
+    assert read_table(path) == read_table(DATA / "orders.csv")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, ""),
+        ("Анна", "Анна"),
+        (42, "42"),
+        (True, "True"),
+        (1500.0, "1500"),
+        (0.1 + 0.2, "0.3"),
+        (datetime(2024, 3, 15), "2024-03-15"),
+        (datetime(2024, 3, 15, 14, 30), "2024-03-15 14:30:00"),
+        (time(14, 30), "14:30:00"),
+    ],
+)
+def test_cell_to_str(value: object, expected: str) -> None:
+    assert cell_to_str(value) == expected
+
+
+def test_short_rows_are_padded_to_sheet_width(tmp_path: Path) -> None:
+    # write_only не записывает размер листа, и строки в файле остаются короткими
+    workbook = Workbook(write_only=True)
+    sheet = workbook.create_sheet()
+    for row in [["a", "b", "c"], [1, 2], [], [3, None, 5]]:
+        sheet.append(row)
+    path = tmp_path / "data.xlsx"
+    workbook.save(path)
+    rows = list(iter_excel_rows(path))
+    assert rows == [("a", "b", "c"), ("1", "2", ""), ("", "", ""), ("3", "", "5")]
+
+
+def test_formatted_empty_cells_do_not_widen_sheet(tmp_path: Path) -> None:
+    workbook = Workbook()
+    sheet = workbook.worksheets[0]
+    sheet.append(["a", "b"])
+    sheet["D1"].font = Font(bold=True)
+    path = tmp_path / "data.xlsx"
+    workbook.save(path)
+    assert list(iter_excel_rows(path)) == [("a", "b")]
+
+
+def test_wrong_sheet_size_in_file_is_ignored(tmp_path: Path) -> None:
+    path = write_xlsx(tmp_path, [["a", "b"], [1, 2]])
+    with ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    sheet = "xl/worksheets/sheet1.xml"
+    size = b'<dimension ref="A1:B2"'
+    assert size in parts[sheet]
+    parts[sheet] = parts[sheet].replace(size, b'<dimension ref="A1"')
+    with ZipFile(path, "w") as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    assert list(iter_excel_rows(path)) == [("a", "b"), ("1", "2")]
+
+
+def test_not_a_workbook_is_unsupported(tmp_path: Path) -> None:
+    path = tmp_path / "data.xlsx"
+    path.write_bytes(b"id;name\n1;Anna\n")
+    with pytest.raises(UnsupportedFormatError):
+        list(iter_excel_rows(path))
+
+
+def test_read_excel_table(tmp_path: Path) -> None:
+    path = write_xlsx(
+        tmp_path,
+        [
+            ["ID", "Имя Клиента", "Дата заказа", "Сумма"],
+            [1, "Анна", datetime(2024, 3, 15), 1500.5],
+            [2, None, datetime(2024, 3, 16, 9, 30), 200],
+        ],
+    )
+    expected = Table(
+        ["id", "имя_клиента", "дата_заказа", "сумма"],
+        rows=[
+            ("1", "Анна", "2024-03-15", "1500.5"),
+            ("2", "", "2024-03-16 09:30:00", "200"),
+        ],
+    )
+    assert read_table(path) == expected
+
+
+def test_value_right_of_header_adds_columns(tmp_path: Path) -> None:
+    table = read_table(write_xlsx(tmp_path, [["a", "b"], [1, 2, None, "x"]]))
+    assert table.columns == ["a", "b", "column_3", "column_4"]
+    assert table.rows == [("1", "2", "", "x")]
+    assert table.malformed == []
+
+
+def test_empty_workbook_has_no_header(tmp_path: Path) -> None:
+    with pytest.raises(EmptyFileError):
+        read_table(write_xlsx(tmp_path, []))
+
+
+def test_extension_is_case_insensitive(tmp_path: Path) -> None:
+    path = tmp_path / "ORDERS.CSV"
+    path.write_bytes((DATA / "orders.csv").read_bytes())
+    assert read_table(path) == read_table(DATA / "orders.csv")
+
+
+@pytest.mark.parametrize("name", ["data.xls", "data.txt", "data"])
+def test_unknown_extension_is_rejected_before_opening(
+    tmp_path: Path, name: str
+) -> None:
+    with pytest.raises(UnsupportedFormatError):
+        read_table(tmp_path / name)
