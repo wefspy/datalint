@@ -1,6 +1,6 @@
 import csv
 import io
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import closing
 from datetime import datetime, time
 from pathlib import Path
@@ -147,3 +147,19 @@ def build_table(records: Iterable[Row]) -> Table:
         else:
             table.malformed.append((number, len(record)))
     return table
+
+
+READERS: dict[str, Callable[[Path], Iterator[Row]]] = {
+    ".csv": iter_csv_rows,
+    ".xlsx": iter_excel_rows,
+}
+
+
+def read_table(path: Path) -> Table:
+    reader = READERS.get(path.suffix.lower())
+    if reader is None:
+        supported = ", ".join(READERS)
+        raise UnsupportedFormatError(
+            f"неподдерживаемое расширение файла, ожидается одно из: {supported}"
+        )
+    return build_table(reader(path))
