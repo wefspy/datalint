@@ -12,7 +12,7 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-После установки доступна команда `datalint`. Группа `dev` ставит инструменты разработки: `pytest`, `mypy`, `pandas-stubs`, `ruff`.
+После установки доступна команда `datalint`. Группа `dev` ставит инструменты разработки: `pytest`, `mypy`, `pandas-stubs`, `types-openpyxl`, `ruff`.
 
 ## Проверки
 
