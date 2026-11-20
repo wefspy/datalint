@@ -35,3 +35,7 @@ files = ["datalint", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff.lint.per-file-ignores]
+# Excel не хранит часовой пояс: openpyxl читает и пишет только даты без него
+"tests/*" = ["DTZ001"]
