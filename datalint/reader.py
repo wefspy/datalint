@@ -1,7 +1,12 @@
 import csv
 import io
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import closing
+from datetime import datetime, time
 from pathlib import Path
+from zipfile import BadZipFile
+
+from openpyxl import load_workbook
 
 from datalint.exceptions import EmptyFileError, UnsupportedFormatError
 from datalint.headers import normalize_headers
@@ -72,6 +77,50 @@ def iter_csv_rows(path: Path) -> Iterator[Row]:
             raise UnsupportedFormatError(
                 f"не удалось разобрать CSV: {error}"
             ) from error
+
+
+def cell_to_str(value: object) -> str:
+    """Переводит значение ячейки в строку; пустая ячейка - пустая строка.
+
+    Excel хранит любое число как float и показывает не больше 15 значащих
+    цифр, поэтому 1500.0 становится "1500", а 0.1 + 0.2 становится "0.3".
+    Дата без времени хранится как полночь и выводится одной датой.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        return f"{value:.15g}"
+    if isinstance(value, datetime) and value.time() == time.min:
+        return value.date().isoformat()
+    return str(value)
+
+
+def _filled_width(values: Sequence[object]) -> int:
+    width = len(values)
+    while width and values[width - 1] in (None, ""):
+        width -= 1
+    return width
+
+
+def iter_excel_rows(path: Path) -> Iterator[Row]:
+    """Отдает строки первого листа книги по одной, включая пустые.
+
+    Пустые ячейки в файле не хранятся, поэтому каждая строка дополняется
+    пустыми значениями до ширины листа - номера самой правой колонки, где
+    есть хоть одно значение. Ширина считается отдельным проходом по листу:
+    размер листа, записанный в самом файле, некоторые программы не пишут
+    или пишут неверно.
+    """
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+    except BadZipFile as error:
+        raise UnsupportedFormatError("файл не является книгой Excel .xlsx") from error
+    with closing(workbook):
+        sheet = workbook.worksheets[0]
+        sheet.reset_dimensions()
+        width = max(map(_filled_width, sheet.iter_rows(values_only=True)), default=0)
+        for values in sheet.iter_rows(max_col=width, values_only=True):
+            yield tuple(map(cell_to_str, values))
 
 
 def build_table(records: Iterable[Row]) -> Table:
