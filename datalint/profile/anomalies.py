@@ -68,3 +68,24 @@ def find_outliers(table: Table, types: dict[str, TypeStats]) -> dict[str, Outlie
         outliers = [(number, value) for number, value, x in numbers if not low <= x <= high]
         result[name] = OutlierStats(low, high, outliers)
     return result
+
+
+def find_constant_columns(table: Table) -> list[str]:
+    """Колонки, где все непустые значения одинаковы (без учета пробелов по краям).
+
+    Колонка из одних пропусков не константная: у нее свой тип empty.
+    В таблице меньше чем из двух строк константных колонок не ищем:
+    там одинаковы все колонки.
+    """
+    if len(table.rows) < 2:
+        return []
+    distinct: list[set[str]] = [set() for _ in table.columns]
+    for row in table.rows:
+        for pos, value in enumerate(row):
+            values = distinct[pos]
+            # двух разных значений достаточно, дальше колонку не собираем
+            if len(values) < 2 and not is_missing(value):
+                values.add(value.strip())
+    return [
+        name for name, values in zip(table.columns, distinct, strict=True) if len(values) == 1
+    ]
