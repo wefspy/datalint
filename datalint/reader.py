@@ -144,6 +144,7 @@ def build_table(records: Iterable[Row]) -> Table:
     for number, record in numbered:
         if len(record) == len(columns):
             table.rows.append(record)
+            table.row_numbers.append(number)
         else:
             table.malformed.append((number, len(record)))
     return table

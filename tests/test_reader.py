@@ -144,6 +144,7 @@ def test_rows_with_wrong_length_are_set_aside() -> None:
     records = [("a", "b"), ("1", "2"), ("3",), ("4", "5", "6"), ("7", "8")]
     table = build_table(records)
     assert table.rows == [("1", "2"), ("7", "8")]
+    assert table.row_numbers == [2, 5]
     assert table.malformed == [(3, 1), (4, 3)]
 
 
@@ -152,6 +153,7 @@ def test_blank_rows_are_skipped_but_counted() -> None:
     table = build_table(records)
     assert table.columns == ["a", "b"]
     assert table.rows == [("1", "2")]
+    assert table.row_numbers == [4]
     assert table.malformed == [(6, 1)]
 
 
@@ -256,6 +258,7 @@ def test_read_excel_table(tmp_path: Path) -> None:
             ("1", "Анна", "2024-03-15", "1500.5"),
             ("2", "", "2024-03-16 09:30:00", "200"),
         ],
+        row_numbers=[2, 3],
     )
     assert read_table(path) == expected
 
