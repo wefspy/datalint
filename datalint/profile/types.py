@@ -2,7 +2,9 @@ import re
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
+from math import isfinite
 
 from datalint.profile.missing import is_missing
 from datalint.table import Table
@@ -20,7 +22,8 @@ class ColumnType(StrEnum):
 # Ведущий ноль ("007", "0123") - признак кода, а не числа: при приведении к int он пропал бы
 INT_RE = re.compile(r"[+-]?(0|[1-9][0-9]*)")
 FLOAT_RE = re.compile(r"[+-]?((0|[1-9][0-9]*)([.,][0-9]*)?|[.,][0-9]+)([eE][+-]?[0-9]+)?")
-BOOL_TOKENS: frozenset[str] = frozenset({"true", "false", "истина", "ложь"})
+TRUE_TOKENS: frozenset[str] = frozenset({"true", "истина"})
+BOOL_TOKENS = TRUE_TOKENS | {"false", "ложь"}
 DATE_FORMATS = (
     "%Y-%m-%d",
     "%Y-%m-%d %H:%M:%S",
@@ -32,16 +35,19 @@ DATE_FORMATS = (
 TYPE_ORDER = (ColumnType.INT, ColumnType.FLOAT, ColumnType.BOOL, ColumnType.DATE, ColumnType.STR)
 
 
-def is_date(value: str) -> bool:
+def _date_parts(value: str) -> time.struct_time | None:
     if not value[:1].isdigit():
-        return False
+        return None
     for fmt in DATE_FORMATS:
         try:
-            time.strptime(value, fmt)
+            return time.strptime(value, fmt)
         except ValueError:
             continue
-        return True
-    return False
+    return None
+
+
+def is_date(value: str) -> bool:
+    return _date_parts(value) is not None
 
 
 def value_type(value: str) -> ColumnType:
@@ -61,6 +67,32 @@ def fits(value_kind: ColumnType, column_kind: ColumnType) -> bool:
     return value_kind == column_kind or (
         value_kind == ColumnType.INT and column_kind == ColumnType.FLOAT
     )
+
+
+def convert_value(value: str, kind: ColumnType) -> int | float | bool | datetime | str | None:
+    """Приводит значение к типу колонки. Пропуски и ошибки приведения дают None."""
+    value = value.strip()
+    if is_missing(value):
+        return None
+    if kind == ColumnType.STR:
+        return value
+    if kind == ColumnType.INT and INT_RE.fullmatch(value):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    if kind == ColumnType.FLOAT and FLOAT_RE.fullmatch(value):
+        number = float(value.replace(",", "."))
+        return number if isfinite(number) else None
+    if kind == ColumnType.BOOL:
+        token = value.casefold()
+        return token in TRUE_TOKENS if token in BOOL_TOKENS else None
+    if kind == ColumnType.DATE:
+        parts = _date_parts(value)
+        if parts is not None and parts.tm_sec < 60:
+            # Входные форматы дат не содержат часовой пояс.
+            return datetime(*parts[:6])  # noqa: DTZ001
+    return None
 
 
 def column_type(counts: Counter[ColumnType]) -> ColumnType:
