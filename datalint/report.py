@@ -1,9 +1,11 @@
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from math import isfinite
 
 import pandas as pd
 
+from datalint.exceptions import UnsupportedFormatError
 from datalint.headers import Rename
 from datalint.profile import aggregates
 from datalint.profile.anomalies import (
@@ -15,6 +17,7 @@ from datalint.profile.anomalies import (
 )
 from datalint.profile.missing import count_missing
 from datalint.profile.types import ColumnType, infer_types
+from datalint.report_formats import render_readable
 from datalint.table import MalformedRow, Table
 
 
@@ -115,3 +118,11 @@ def build_report(table: Table, group_by: str | None = None) -> Report:
         group_by=group_by,
         groups=_groups(frame, group_by) if group_by is not None else [],
     )
+
+
+def render_report(report: Report, format: str = "text") -> str:
+    if format == "json":
+        return json.dumps(asdict(report), ensure_ascii=False, indent=2, allow_nan=False)
+    if format in ("text", "md", "markdown"):
+        return render_readable(report, markdown=format != "text")
+    raise UnsupportedFormatError(f"неизвестный формат отчета {format!r}, доступны text, md, json")
