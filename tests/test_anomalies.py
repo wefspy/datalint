@@ -73,6 +73,25 @@ def test_outliers_need_two_numbers() -> None:
     assert find_outliers(table, infer_types(table)) == {}
 
 
+def test_outliers_skip_values_outside_float_range() -> None:
+    table = make_table(["x"], [("1",), ("2",), ("3",), ("4",), ("100",), ("1e400",)])
+    assert find_outliers(table, infer_types(table))["x"] == OutlierStats(-1.0, 7.0, [(6, "100")])
+
+
+def test_large_equal_numbers_have_no_outliers() -> None:
+    table = make_table(["x"], [("1e308",)] * 3)
+    assert find_outliers(table, infer_types(table))["x"] == OutlierStats(1e308, 1e308, [])
+
+
+def test_outlier_when_only_lower_bound_overflows() -> None:
+    values = ["-1.7e308"] * 3 + ["-4.7e307"] * 3 + ["1.7e308"]
+    table = make_table(["x"], [(value,) for value in values])
+    stats = find_outliers(table, infer_types(table))["x"]
+    assert stats.low == float("-inf")
+    assert 1.37e308 < stats.high < 1.38e308
+    assert stats.outliers == [(8, "1.7e308")]
+
+
 def test_constant_columns() -> None:
     table = make_table(
         ["id", "country", "note", "empty"],
