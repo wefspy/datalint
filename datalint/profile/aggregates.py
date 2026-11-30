@@ -45,4 +45,5 @@ def group_by(frame: pd.DataFrame, column: str) -> pd.DataFrame:
     groups = frame.groupby(column, sort=False, dropna=False)
     numeric = [name for name in frame.select_dtypes(include="number").columns if name != column]
     means = groups[numeric].mean().add_suffix("_mean")
-    return pd.concat([groups.size().rename("rows"), means], axis=1)
+    means.insert(0, "rows", groups.size())
+    return means

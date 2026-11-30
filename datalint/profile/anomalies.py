@@ -1,5 +1,6 @@
 import statistics
 from dataclasses import dataclass
+from math import isfinite
 
 from datalint.profile.missing import is_missing
 from datalint.profile.types import ColumnType, TypeStats, fits, value_type
@@ -40,13 +41,19 @@ def to_number(value: str) -> float:
     return float(value.replace(",", "."))
 
 
+def _iqr_bounds(values: list[float]) -> tuple[float, float]:
+    q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive")
+    spread = (q3 - q1) * IQR_FACTOR
+    return q1 - spread, q3 + spread
+
+
 def find_outliers(table: Table, types: dict[str, TypeStats]) -> dict[str, OutlierStats]:
     """Ищет выбросы в числовых колонках по правилу IQR.
 
     Границы - первый и третий квартили, раздвинутые на 1.5 межквартильных
-    размаха; значение за границами - выброс. Квартили считаются как в pandas
-    и Excel (КВАРТИЛЬ.ВКЛ). Пропуски и значения не того типа не учитываются,
-    колонка, где чисел меньше двух, пропускается.
+    размаха. Значение за границами - выброс. Квартили считаются как в pandas
+    и Excel (КВАРТИЛЬ.ВКЛ) по конечным числам подходящего типа.
+    Для расчета нужны минимум два таких значения.
     """
     result: dict[str, OutlierStats] = {}
     for pos, name in enumerate(table.columns):
@@ -57,14 +64,19 @@ def find_outliers(table: Table, types: dict[str, TypeStats]) -> dict[str, Outlie
         for row, number in zip(table.rows, table.row_numbers, strict=True):
             value = row[pos].strip()
             if not is_missing(value) and fits(value_type(value), kind):
-                numbers.append((number, value, to_number(value)))
+                x = to_number(value)
+                if isfinite(x):
+                    numbers.append((number, value, x))
         if len(numbers) < 2:
             continue
-        q1, _, q3 = statistics.quantiles(
-            [x for _, _, x in numbers], n=4, method="inclusive"
-        )
-        spread = (q3 - q1) * IQR_FACTOR
-        low, high = q1 - spread, q3 + spread
+        values = [x for _, _, x in numbers]
+        low, high = _iqr_bounds(values)
+        if not isfinite(low) or not isfinite(high):
+            # Квартили и границы IQR меняются пропорционально масштабу.
+            # Деление на 4 оставляет запас для промежуточных сумм.
+            low, high = _iqr_bounds([x / 4 for x in values])
+            low *= 4
+            high *= 4
         outliers = [(number, value) for number, value, x in numbers if not low <= x <= high]
         result[name] = OutlierStats(low, high, outliers)
     return result
