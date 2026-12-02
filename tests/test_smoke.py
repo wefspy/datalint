@@ -4,9 +4,9 @@ import sys
 
 def test_package_runs_as_module() -> None:
     result = subprocess.run(
-        [sys.executable, "-m", "datalint"],
+        [sys.executable, "-X", "utf8", "-m", "datalint", "--help"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     )
-    assert result.stdout.strip() == "Hello World"
+    assert "profile" in result.stdout
