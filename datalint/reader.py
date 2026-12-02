@@ -113,7 +113,7 @@ def iter_excel_rows(path: Path) -> Iterator[Row]:
     """
     try:
         workbook = load_workbook(path, read_only=True, data_only=True)
-    except BadZipFile as error:
+    except (BadZipFile, KeyError) as error:
         raise UnsupportedFormatError("файл не является книгой Excel .xlsx") from error
     with closing(workbook):
         sheet = workbook.worksheets[0]
