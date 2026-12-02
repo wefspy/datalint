@@ -71,6 +71,25 @@ def test_zip_without_workbook_reports_input_error(
     assert str(source) in output.err and "не является книгой Excel" in output.err
 
 
+def test_unclosed_csv_quote_preserves_outputs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "orders.csv"
+    source.write_bytes(b'id;name\n1;Anna\n2;"Boris\n3;Vera\n')
+    report = tmp_path / "report.md"
+    cleaned = tmp_path / "clean.csv"
+    report.write_bytes(b"previous report")
+    cleaned.write_bytes(b"previous dataset")
+
+    assert main(["profile", str(source), "--report", str(report), "--clean", str(cleaned)]) == 1
+
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert str(source) in output.err and "CSV" in output.err
+    assert report.read_bytes() == b"previous report"
+    assert cleaned.read_bytes() == b"previous dataset"
+
+
 def test_unknown_group_leaves_report_intact(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

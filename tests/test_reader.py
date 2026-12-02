@@ -130,6 +130,21 @@ def test_unclosed_quote_is_reported(tmp_path: Path) -> None:
         list(iter_csv_rows(path))
 
 
+@pytest.mark.parametrize("body", [b'1;"Anna\n2;Boris\n', b'1;"Anna"x\n'])
+def test_short_csv_with_invalid_quotes_is_rejected(tmp_path: Path, body: bytes) -> None:
+    path = write_bytes(tmp_path, b"id;name\n" + body)
+    with pytest.raises(UnsupportedFormatError, match="CSV"):
+        read_table(path)
+
+
+def test_quoted_value_can_extend_past_delimiter_sample(tmp_path: Path) -> None:
+    value = "x" * CHUNK_SIZE + "\nline;two"
+    path = write_bytes(tmp_path, f'id;note\n1;"{value}"\n2;ok\n'.encode())
+    table = read_table(path)
+    assert table.rows == [("1", value), ("2", "ok")]
+    assert table.row_numbers == [2, 3]
+
+
 def test_header_is_normalized() -> None:
     table = build_table([("ID", "Имя Клиента", "")])
     expected = Table(["id", "имя_клиента", "column_3"], renames=[(3, "", "column_3")])
