@@ -69,7 +69,7 @@ def iter_csv_rows(path: Path) -> Iterator[Row]:
     with path.open(encoding=encoding, newline="") as file:
         delimiter = detect_delimiter(file.read(CHUNK_SIZE))
         file.seek(0)
-        reader = csv.reader(file, delimiter=delimiter)
+        reader = csv.reader(file, delimiter=delimiter, strict=True)
         try:
             for record in reader:
                 yield tuple(record)
